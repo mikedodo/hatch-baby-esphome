@@ -13,10 +13,32 @@
 
 namespace esphome::hatch_night_light::effects {
 
-enum Kind : uint8_t { NONE = 0, RAINBOW = 1, CANDLE = 2, OCEAN = 3, BREATHING = 4, SOUND = 5, AURORA = 6, SUNSET = 7, TWINKLE = 8 };
-inline constexpr uint8_t KIND_COUNT = 9;
+enum Kind : uint8_t {
+  NONE = 0,
+  RAINBOW = 1,
+  CANDLE = 2,
+  OCEAN = 3,
+  BREATHING = 4,
+  SOUND = 5,
+  AURORA = 6,
+  SUNSET = 7,
+  TWINKLE = 8,
+  SKIN_TO_SKIN = 9,
+  SILENT_DRIFT = 10,
+  COASTAL_MIST = 11,
+  INFANT_MASSAGE = 12,
+  MORNING_DEW = 13,
+  MORNING_GLORY = 14,
+  AMETHYST = 15,
+  CHERRY_BLOSSOM = 16,
+};
+inline constexpr uint8_t KIND_COUNT = 17;
 // As the "Light Effect" select shows them, in the order of Kind.
-inline constexpr const char *const NAMES[KIND_COUNT] = {"None", "Rainbow", "Candle", "Ocean", "Breathing", "With the sound", "Aurora", "Sunset", "Twinkle"};
+inline constexpr const char *const NAMES[KIND_COUNT] = {
+    "None",       "Rainbow",       "Candle",        "Ocean",         "Breathing",   "With the sound",
+    "Aurora",     "Sunset",        "Twinkle",       "Skin to Skin",  "Silent Drift", "Coastal Mist",
+    "Infant Massage", "Morning Dew", "Morning Glory", "Amethyst",      "Cherry Blossom",
+};
 
 struct Frame {
   float colour[4];  // red, green, blue, white: each channel's share of its own light
@@ -127,6 +149,24 @@ inline Frame twinkle(uint32_t ms, const float base[4], float brightness, uint32_
   return {{base[0], base[1], base[2], base[3]}, brightness * (TWINKLE_FLOOR + (1.0f - TWINKLE_FLOOR) * (up < 1.0f ? up : 1.0f))};
 }
 
+// Shared helper for 3-colour drifting presets with a slow brightness swell.
+inline Frame palette_drift(uint32_t ms, float brightness, uint32_t seed, const float palette[3][4],
+                           uint32_t drift_ms, uint32_t swell_ms, float depth) {
+  Frame f;
+  drift(palette, 2.0f * swell(ms + seed % drift_ms, drift_ms), f.colour);
+  f.brightness = brightness * (1.0f - depth * (1.0f - swell(ms + swell_ms / 2, swell_ms)));
+  return f;
+}
+
+inline constexpr float SKIN_TO_SKIN_PALETTE[3][4] = {{1.0f, 0.42f, 0.12f, 0.10f}, {1.0f, 0.55f, 0.22f, 0.16f}, {0.95f, 0.30f, 0.08f, 0.05f}};
+inline constexpr float SILENT_DRIFT_PALETTE[3][4] = {{1.0f, 0.02f, 0.0f, 0.0f}, {0.90f, 0.10f, 0.0f, 0.0f}, {0.70f, 0.0f, 0.02f, 0.0f}};
+inline constexpr float COASTAL_MIST_PALETTE[3][4] = {{0.15f, 0.85f, 0.90f, 0.15f}, {0.45f, 0.95f, 0.85f, 0.25f}, {0.10f, 0.65f, 0.95f, 0.10f}};
+inline constexpr float INFANT_MASSAGE_PALETTE[3][4] = {{1.0f, 0.12f, 0.55f, 0.05f}, {0.95f, 0.25f, 0.70f, 0.10f}, {0.85f, 0.08f, 0.42f, 0.0f}};
+inline constexpr float MORNING_DEW_PALETTE[3][4] = {{0.62f, 0.38f, 1.0f, 0.15f}, {0.78f, 0.58f, 1.0f, 0.25f}, {0.45f, 0.30f, 0.95f, 0.10f}};
+inline constexpr float MORNING_GLORY_PALETTE[3][4] = {{1.0f, 0.50f, 0.22f, 0.12f}, {1.0f, 0.65f, 0.35f, 0.22f}, {1.0f, 0.38f, 0.18f, 0.06f}};
+inline constexpr float AMETHYST_PALETTE[3][4] = {{0.50f, 0.08f, 1.0f, 0.0f}, {0.72f, 0.22f, 1.0f, 0.08f}, {0.35f, 0.04f, 0.85f, 0.0f}};
+inline constexpr float CHERRY_BLOSSOM_PALETTE[3][4] = {{0.25f, 0.95f, 0.42f, 0.12f}, {0.55f, 1.0f, 0.65f, 0.22f}, {0.18f, 0.80f, 0.38f, 0.08f}};
+
 // The light `ms` after the effect began. `base`: the light's own colour (shares, 0..1), which Breathing and Twinkle use;
 // `brightness`: the one that is set, 0..1. NONE, RAINBOW (which has its own arithmetic, rainbow_math.h) and SOUND
 // (sound_follow.h, applied by the light on top of this) give the base colour at the brightness.
@@ -140,6 +180,14 @@ inline Frame at(Kind kind, uint32_t ms, const float base[4], float brightness, u
     case AURORA: f = aurora(ms, b, seed); break;
     case SUNSET: f = sunset(ms, b, seed); break;
     case TWINKLE: f = twinkle(ms, base, b, seed); break;
+    case SKIN_TO_SKIN: f = palette_drift(ms, b, seed, SKIN_TO_SKIN_PALETTE, 38000, 14000, 0.18f); break;
+    case SILENT_DRIFT: f = palette_drift(ms, b, seed, SILENT_DRIFT_PALETTE, 42000, 16000, 0.22f); break;
+    case COASTAL_MIST: f = palette_drift(ms, b, seed, COASTAL_MIST_PALETTE, 40000, 12000, 0.20f); break;
+    case INFANT_MASSAGE: f = palette_drift(ms, b, seed, INFANT_MASSAGE_PALETTE, 36000, 12000, 0.18f); break;
+    case MORNING_DEW: f = palette_drift(ms, b, seed, MORNING_DEW_PALETTE, 40000, 14000, 0.18f); break;
+    case MORNING_GLORY: f = palette_drift(ms, b, seed, MORNING_GLORY_PALETTE, 36000, 12000, 0.18f); break;
+    case AMETHYST: f = palette_drift(ms, b, seed, AMETHYST_PALETTE, 42000, 14000, 0.22f); break;
+    case CHERRY_BLOSSOM: f = palette_drift(ms, b, seed, CHERRY_BLOSSOM_PALETTE, 38000, 14000, 0.18f); break;
     default: f = {{base[0], base[1], base[2], base[3]}, b}; break;
   }
   for (float &c : f.colour)

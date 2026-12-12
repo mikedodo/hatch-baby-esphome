@@ -210,7 +210,7 @@ ol.plain li{margin:6px 0}
 
 <section id="step-3" aria-labelledby="h-3" hidden>
   <h2 id="h-3">Wi-Fi</h2>
-  <p>A Hatch that has never been set up in Hatch's app has no Wi-Fi. Give it the network this computer is on. Already on Wi-Fi: go on.</p>
+  <p>Your computer does not need to be on Wi-Fi, as long as the Hatch can reach it on TCP 8000. If the Hatch has no Wi-Fi yet, or is on an isolated IoT Wi-Fi that cannot reach this computer, enter a reachable 2.4 GHz Wi-Fi name and password below and send it. Otherwise, click <strong>Next: install</strong> to keep its current Wi-Fi.</p>
   <div class="row"><button id="wifi-scan">Find networks</button><span class="busy" id="wifi-busy"></span></div>
   <form id="wifi-form" autocomplete="off">
     <label class="field">Network<select id="wifi-networks"><option value="">Find networks first, or type the name below</option></select></label>
@@ -338,7 +338,13 @@ let lastAction = '';         // the last request this page sent, for "Scanning�
 const ROUTE_LABEL = {wsup: 'WSUP', state_rf: 'state.rF'};
 function routeLabel(route) { return ROUTE_LABEL[route] || 'none'; }
 function modelName(model) {
-  return {'RIOT Plus': 'Rest+ (2nd gen)', 'RIOT': 'Rest (2nd gen)'}[model] || (model ? model : 'unknown');
+  return {
+    'RIOT Plus': 'Rest+ (2nd gen)',
+    'RIOT': 'Rest (2nd gen)',
+    'Rest Baby': 'Rest Baby',
+    'RestBaby': 'Rest Baby',
+    'restBaby': 'Rest Baby',
+  }[model] || (model ? model : 'unknown');
 }
 function sizeText(bytes) {
   return bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.round(bytes / 1e3) + ' KB';
@@ -489,7 +495,15 @@ function startChecks(st) {
 function startProblem() { return startChecks(status).some(line => line.state === 'problem'); }
 // Step 2: which picture a model gets.
 function deviceDrawing(model) { return {'RIOT Plus': 'rest-plus', 'RIOT': 'rest'}[model] || 'unknown'; }
-function deviceLabel(model) { return {'RIOT Plus': 'Hatch Rest+ (2nd gen)', 'RIOT': 'Hatch Rest (2nd gen)'}[model] || modelName(model); }
+function deviceLabel(model) {
+  return {
+    'RIOT Plus': 'Hatch Rest+ (2nd gen)',
+    'RIOT': 'Hatch Rest (2nd gen)',
+    'Rest Baby': 'Hatch Rest Baby',
+    'RestBaby': 'Hatch Rest Baby',
+    'restBaby': 'Hatch Rest Baby',
+  }[model] || modelName(model);
+}
 // Product pictures, from img/ (img/embed.py writes this block; test_pictures.py checks it).
 const PICTURES = {
   'rest-plus': 'data:image/jpeg;base64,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',
@@ -634,9 +648,11 @@ function renderFind() {
       const radio = h('input', {type: 'radio', name: 'device', value: dev.address, checked: dev.address === selected,
         disabled: busy() || !dev.wsup_service});
       radio.addEventListener('change', () => selectDevice(dev.address));
+      const statusText = dev.wsup_service ? '' : dev.inspect_failed
+        ? 'could not inspect (put in pairing mode and scan again)' : 'not a stock Hatch';
       const row = h('label', {class: 'device' + (dev.wsup_service ? '' : ' off')}, radio,
         h('span', {class: 'device-body'}, h('span', {class: 'device-name', textContent: dev.name || 'Unnamed'}),
-          h('span', {class: 'device-meta', textContent: [signalWord(dev.rssi), dev.wsup_service ? '' : 'not a stock Hatch'].filter(Boolean).join(' · ')})));
+          h('span', {class: 'device-meta', textContent: [signalWord(dev.rssi), statusText].filter(Boolean).join(' · ')})));
       if (focused === dev.address) setTimeout(() => radio.focus({preventScroll: true}), 0);
       return row;
     });

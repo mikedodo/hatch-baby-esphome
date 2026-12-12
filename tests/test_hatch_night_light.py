@@ -110,7 +110,7 @@ int main() {
                     "-I", str(ROOT / "esphome/components/hatch_plus"), str(program), "-o", str(exe)], check=True)
     maths, favourites = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.splitlines()
     assert maths.rstrip("|").split("|") == favourites.rstrip("|").split("|") == list(light.EFFECTS)
-    assert light.EFFECTS[0] == "None" and len(light.EFFECTS) == 9
+    assert light.EFFECTS[0] == "None" and len(light.EFFECTS) == 17
 
 
 def test_the_fade_is_made_in_light():

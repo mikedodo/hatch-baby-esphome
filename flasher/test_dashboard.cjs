@@ -35,7 +35,7 @@ const run = code => vm.runInContext(code, context);
 // The server's own description of each reading (stock_protocol.describe).
 const readings = JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-c', `
 import json; from stock_protocol import describe
-cases = [("RIOT Plus","7.1.345"),("RIOT Plus","7.1.503"),("RIOT Plus","7.1.650"),("RIOT","7.1.650"),("RIOT Plus","7.1.660"),("Other","7.1.650")]
+cases = [("RIOT Plus","7.1.345"),("RIOT Plus","7.1.503"),("RIOT Plus","7.1.650"),("RIOT","7.1.650"),("RIOT Plus","7.1.660"),("Rest Baby","11.1.345"),("Rest Baby","11.1.650"),("Rest Baby","11.1.660"),("Other","7.1.650")]
 print(json.dumps({m+" "+f: {"model":m,"firmware":f,"hardware":"8.0.2",**describe(m,f)} for m,f in cases}))`], {cwd: __dirname}));
 
 function serverState(extra) {
@@ -58,6 +58,9 @@ const title = node => node.children[0]?.textContent;
     'RIOT Plus 7.1.650': [/^Ready to install \(route WSUP\)$/, false],
     'RIOT 7.1.650': [/^Ready to install \(route WSUP\)$/, false],
     'RIOT Plus 7.1.660': [/^Unknown version: you can try \(route WSUP\)$/, false],
+    'Rest Baby 11.1.345': [/^Its stock firmware is too old for the install$/, true],
+    'Rest Baby 11.1.650': [/^Ready to install \(route WSUP\)$/, false],
+    'Rest Baby 11.1.660': [/^Unknown version: you can try \(route WSUP\)$/, false],
     'Other 7.1.650': [/^Not a Rest or Rest\+ \(2nd gen\)$/, true],
   };
   for (const [key, [pattern, blocked]] of Object.entries(expected)) {
@@ -89,6 +92,10 @@ const title = node => node.children[0]?.textContent;
   assert.equal(element('r-picture').dataset.drawing, 'rest');
   assert.equal(element('r-picture').src, picture['rest']);
   assert.notEqual(picture['rest'], picture['rest-plus']);
+  show(readings['Rest Baby 11.1.650']);
+  assert.equal(element('r-model').textContent, 'Hatch Rest Baby');
+  assert.equal(element('r-picture').dataset.drawing, 'unknown');
+  assert.equal(element('r-picture').hidden, true);
   show(readings['Other 7.1.650']);
   assert.equal(element('r-picture').dataset.drawing, 'unknown');
   assert.equal(element('r-picture').hidden, true, 'no picture for a model it does not know');
@@ -161,6 +168,9 @@ const title = node => node.children[0]?.textContent;
   assert.equal(mac('00:00:00:00:00:01').full, 'FF:FF:FF:FF:FF:FF');
   assert.deepEqual({...mac('6F1C2A3B-0000-4000-8000-123456789ABC', 'RIOT PlusD6ED01')}, {full: null, tail: 'D6:EC:FF'});
   assert.equal(run(`setupName('24:DC:C3:D6:ED:D2', 'RIOT PlusD6EDD2')`), 'hatch-d6edd0');
+  assert.equal(mac('02:00:00:12:34:56', 'Rest Baby123456').full, '02:00:00:12:34:54');
+  assert.equal(run(`setupName('02:00:00:12:34:56', 'Rest Baby123456')`), 'hatch-123454');
+  assert.equal(run(`setupName('6F1C2A3B-0000-4000-8000-123456789ABC', 'Rest Baby123456')`), 'hatch-123454');
   assert.equal(run(`setupName('6F1C2A3B-0000-4000-8000-123456789ABC', 'Hatch')`), 'hatch-xxxxxx');
   // Five steps; no block step. The block recipe lives under Advanced, and only a block set there is recalled at the end.
   assert.deepEqual([...run(`SHORT`)], ['Start', 'Find', 'Wi-Fi', 'Install', 'Set up']);
@@ -273,6 +283,11 @@ const title = node => node.children[0]?.textContent;
   await run(`selectDevice('24:DC:C3:12:34:58')`);
   assert.equal(posts.length, 0);
   assert.equal(element('devices').children[1].children[0].disabled, true);
+  assert.match(element('devices').children[1].text, /not a stock Hatch/);
+  show(readings['Rest Baby 11.1.650'], {
+    devices: [{address: '02:00:00:12:34:56', name: 'Rest Baby123456', wsup_service: false, inspect_failed: true, rssi: -52}],
+  });
+  assert.match(element('devices').children[0].text, /could not inspect/);
 
   // Advanced: a route chosen by hand.
   show(readings['RIOT Plus 7.1.345']);

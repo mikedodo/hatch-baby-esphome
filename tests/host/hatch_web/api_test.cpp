@@ -222,7 +222,7 @@ int main() {
     // The light's effects: by name, or (as a page from before says it) the rainbow's yes or no.
     assert(r.ok(R"({"op":"light","rainbow":true})") && r.dev.light_now.effect == esphome::hatch_plus::EFFECT_RAINBOW && r.dev.light_now.on);
     assert(std::string(r.get("/api/state")["light"]["effect"] | "") == "rainbow" && r.doc["light"]["rainbow"] == true);
-    assert(r.doc["light"]["effects"].size() == 8 && std::string(r.doc["light"]["effects"][0] | "") == "rainbow" && std::string(r.doc["light"]["effects"][3] | "") == "breathing" && std::string(r.doc["light"]["effects"][4] | "") == "sound");
+    assert(r.doc["light"]["effects"].size() == esphome::hatch_plus::LIGHT_EFFECT_COUNT - 1 && std::string(r.doc["light"]["effects"][0] | "") == "rainbow" && std::string(r.doc["light"]["effects"][3] | "") == "breathing" && std::string(r.doc["light"]["effects"][4] | "") == "sound");
     assert(r.ok(R"({"op":"light","effect":"candle"})") && r.dev.light_now.effect == esphome::hatch_plus::EFFECT_CANDLE && !r.dev.light_now.rainbow);
     assert(std::string(r.get("/api/state")["light"]["effect"] | "") == "candle" && r.doc["light"]["rainbow"] == false);
     assert(r.ok(R"({"op":"light","effect":"Ocean"})") && r.dev.light_now.effect == esphome::hatch_plus::EFFECT_OCEAN);

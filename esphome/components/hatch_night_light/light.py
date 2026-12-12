@@ -18,7 +18,25 @@ CONF_FOLLOWS_SOUND = "follows_sound"
 CONF_LEVEL = "level"
 CONF_DEPTH = "depth"
 # In the order of effects::Kind (effects_math.h).
-EFFECTS = ["None", "Rainbow", "Candle", "Ocean", "Breathing", "With the sound", "Aurora", "Sunset", "Twinkle"]
+EFFECTS = [
+    "None",
+    "Rainbow",
+    "Candle",
+    "Ocean",
+    "Breathing",
+    "With the sound",
+    "Aurora",
+    "Sunset",
+    "Twinkle",
+    "Skin to Skin",
+    "Silent Drift",
+    "Coastal Mist",
+    "Infant Massage",
+    "Morning Dew",
+    "Morning Glory",
+    "Amethyst",
+    "Cherry Blossom",
+]
 
 hatch_night_light_ns = cg.esphome_ns.namespace("hatch_night_light")
 HatchNightLight = hatch_night_light_ns.class_("HatchNightLight", light.LightOutput, cg.Component)

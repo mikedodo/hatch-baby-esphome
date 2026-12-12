@@ -79,18 +79,29 @@ inline constexpr uint8_t FLAG_CLOCK = 0x02;
 // 3 breathing, 4 with the sound, 5 aurora, 6 sunset, 7 twinkle. The rainbow keeps its own bit, so a record from before reads as it always did, and
 // a build from before shows one of these as the plain colour (one that knew the first two bits only sees 0 there for
 // "with the sound").
-inline constexpr uint8_t FLAG_EFFECT_MASK = 0x38;
+inline constexpr uint8_t FLAG_EFFECT_MASK = 0x78;
 inline constexpr int FLAG_EFFECT_SHIFT = 3;
 
 // What the night light plays instead of standing still. The numbers are the places in the light's "Light Effect"
 // select (components/hatch_night_light) and what a routine step and the restart note hold (1 was "rainbow" there
 // when the rainbow was the only one).
 inline constexpr uint8_t EFFECT_NONE = 0, EFFECT_RAINBOW = 1, EFFECT_CANDLE = 2, EFFECT_OCEAN = 3, EFFECT_BREATHING = 4,
-                         EFFECT_SOUND = 5, EFFECT_AURORA = 6, EFFECT_SUNSET = 7, EFFECT_TWINKLE = 8;
-inline constexpr uint8_t LIGHT_EFFECT_COUNT = 9;   // (the three bits hold up to 8)
+                         EFFECT_SOUND = 5, EFFECT_AURORA = 6, EFFECT_SUNSET = 7, EFFECT_TWINKLE = 8,
+                         EFFECT_SKIN_TO_SKIN = 9, EFFECT_SILENT_DRIFT = 10, EFFECT_COASTAL_MIST = 11,
+                         EFFECT_INFANT_MASSAGE = 12, EFFECT_MORNING_DEW = 13, EFFECT_MORNING_GLORY = 14,
+                         EFFECT_AMETHYST = 15, EFFECT_CHERRY_BLOSSOM = 16;
+inline constexpr uint8_t LIGHT_EFFECT_COUNT = 17;   // (four bits hold 1..15 -> effects 2..16)
 // As the select shows them, and (in small letters) as the page and its API name them.
-inline constexpr const char *const LIGHT_EFFECT_OPTIONS[LIGHT_EFFECT_COUNT] = {"None", "Rainbow", "Candle", "Ocean", "Breathing", "With the sound", "Aurora", "Sunset", "Twinkle"};
-inline constexpr const char *const LIGHT_EFFECT_KEYS[LIGHT_EFFECT_COUNT] = {"none", "rainbow", "candle", "ocean", "breathing", "sound", "aurora", "sunset", "twinkle"};
+inline constexpr const char *const LIGHT_EFFECT_OPTIONS[LIGHT_EFFECT_COUNT] = {
+    "None",       "Rainbow",       "Candle",        "Ocean",         "Breathing",   "With the sound",
+    "Aurora",     "Sunset",        "Twinkle",       "Skin to Skin",  "Silent Drift", "Coastal Mist",
+    "Infant Massage", "Morning Dew", "Morning Glory", "Amethyst",      "Cherry Blossom",
+};
+inline constexpr const char *const LIGHT_EFFECT_KEYS[LIGHT_EFFECT_COUNT] = {
+    "none",       "rainbow",       "candle",        "ocean",         "breathing",   "sound",
+    "aurora",     "sunset",        "twinkle",       "skin_to_skin",  "silent_drift", "coastal_mist",
+    "infant_massage", "morning_dew", "morning_glory", "amethyst",      "cherry_blossom",
+};
 inline uint8_t effect_of_flags(uint8_t flags) {
   if (flags & FLAG_RAINBOW) return EFFECT_RAINBOW;
   const uint8_t more = static_cast<uint8_t>((flags & FLAG_EFFECT_MASK) >> FLAG_EFFECT_SHIFT);

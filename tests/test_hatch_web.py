@@ -66,7 +66,7 @@ def test_the_page_is_one_file_that_asks_nothing_of_the_internet():
     assert html.count("<script") == 1 and "/*DATA*/" not in html and '"catalog":{' in html
     # (The one link is to the Hatch itself, by its own name, on the "almost there" screen.)
     outside = [u for u in re.findall(r"""(?:src|href)\s*=\s*["']([^"']+)""", html)
-               if not u.startswith("#") and u not in ("http://${esc(S.setupName)}.local/", "${esc(u)}")]
+               if not u.startswith(("#", "data:")) and u not in ("http://${esc(S.setupName)}.local/", "${esc(u)}")]
     assert outside == [], outside
     assert not re.search(r"@import|url\(\s*['\"]?https?:", html)
     # the only requests it makes are to the Hatch itself

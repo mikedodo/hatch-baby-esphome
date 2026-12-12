@@ -1,4 +1,5 @@
 """Read-only version selection and update-envelope tests; no real BLE."""
+import asyncio
 import json
 import struct
 import types
@@ -25,13 +26,17 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_route_follows_model_and_version_for_every_completed_install(self):
         proven = [("RIOT Plus", "7.1.503", "state_rf"), ("RIOT Plus", "7.1.645", "wsup"),
-                  ("RIOT Plus", "7.1.649", "wsup"), ("RIOT Plus", "7.1.650", "wsup"), ("RIOT", "7.1.650", "wsup")]
+                  ("RIOT Plus", "7.1.649", "wsup"), ("RIOT Plus", "7.1.650", "wsup"), ("RIOT", "7.1.650", "wsup"),
+                  ("Rest Baby", "11.1.650", "wsup"), ("RestBaby", "11.1.650", "wsup"),
+                  ("restBaby", "11.1.650", "wsup")]
         for model, firmware, protocol in proven:
             with self.subTest(model=model, firmware=firmware):
                 info = await read_device_info(self.client(firmware, model), "second")
                 self.assertEqual((info["protocol"], info["supported"], info["reason"]), (protocol, True, None))
         for model, firmware, words in [("RIOT", "7.1.503", "choose a route by hand"),
                                        ("RIOT", "7.1.345", "Hatch's app"), ("RIOT Plus", "7.1.345", "Hatch's app"),
+                                       ("Rest Baby", "11.1.345", "11.1.503"),
+                                       ("Rest Baby", "11.1.660", "choose a route by hand"),
                                        ("RIOT Plus", "7.1.651", "choose a route by hand"),
                                        ("RIOT Plus", "X.711.649-dirty", "choose a route by hand"),
                                        ("Other", "7.1.650", "Unknown model")]:
@@ -60,7 +65,11 @@ class VerdictTests(unittest.TestCase):
         from stock_protocol import describe
         for model, firmware, verdict, suggested in [
                 ("RIOT Plus", "7.1.650", "ready", "wsup"), ("RIOT Plus", "7.1.503", "ready", "state_rf"),
-                ("RIOT", "7.1.650", "ready", "wsup"), ("RIOT Plus", "7.1.345", "too_old", None),
+                ("RIOT", "7.1.650", "ready", "wsup"), ("RIOT", "11.1.650", "untested", "wsup"),
+                ("Rest Baby", "11.1.650", "ready", "wsup"), ("RestBaby", "11.1.650", "ready", "wsup"),
+                ("restBaby", "11.1.650", "ready", "wsup"), ("Rest Baby", "11.1.345", "too_old", None),
+                ("Rest Baby", "11.1.600", "untested", "state_rf"), ("Rest Baby", "11.1.660", "untested", "wsup"),
+                ("RIOT Plus", "7.1.345", "too_old", None),
                 ("RIOT", "7.1.345", "too_old", None), ("RIOT Plus", "7.1.651", "untested", "wsup"),
                 ("RIOT Plus", "7.1.600", "untested", "state_rf"), ("RIOT", "7.1.503", "untested", "state_rf"),
                 ("RIOT Plus", "X.711.649-dirty", "untested", "wsup"), ("Other", "7.1.650", "unknown_model", None)]:
@@ -68,6 +77,175 @@ class VerdictTests(unittest.TestCase):
                 info = describe(model, firmware)
                 self.assertEqual((info["verdict"], info["suggested"]), (verdict, suggested))
                 self.assertEqual(info["supported"], verdict == "ready")
+
+
+class ScanTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scan_includes_hatch_baby_and_inspects_missing_service_uuid(self):
+        import server
+        from stock_protocol import SERVICE
+
+        discovered = {
+            "02:00:00:12:34:56": (
+                types.SimpleNamespace(address="02:00:00:12:34:56", name="Rest Baby123456"),
+                types.SimpleNamespace(local_name="Rest Baby123456", rssi=-52, service_uuids=[]),
+            ),
+            "24:DC:C3:12:34:58": (
+                types.SimpleNamespace(address="24:DC:C3:12:34:58", name="RIOT Plus123458"),
+                types.SimpleNamespace(local_name="RIOT Plus123458", rssi=-64, service_uuids=[SERVICE.upper()]),
+            ),
+            "AA:BB:CC:DD:EE:FF": (
+                types.SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="Unrelated Device"),
+                types.SimpleNamespace(local_name="Unrelated Device", rssi=-40, service_uuids=[]),
+            ),
+        }
+
+        class FakeScanner:
+            def __init__(self, detection_callback=None, **_kw):
+                self.detection_callback = detection_callback
+                self.discovered_devices_and_advertisement_data = discovered
+
+            async def __aenter__(self):
+                if self.detection_callback:
+                    for dev, ad in discovered.values():
+                        self.detection_callback(dev, ad)
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        probed_targets = []
+
+        class FakeServices:
+            def __init__(self, target_address):
+                self.target_address = target_address
+
+            def __iter__(self):
+                return iter([types.SimpleNamespace(uuid=SERVICE)])
+
+            def get_service(self, uuid):
+                return object() if self.target_address == "02:00:00:12:34:56" and uuid == SERVICE else None
+
+        def make_client(target, timeout=10):
+            probed_targets.append(target)
+            client = Mock()
+            client.services = FakeServices(getattr(target, "address", target))
+            context = Mock()
+            context.__aenter__ = AsyncMock(return_value=client)
+            context.__aexit__ = AsyncMock(return_value=False)
+            return context
+
+        fake_bleak = types.SimpleNamespace(
+            BleakScanner=FakeScanner,
+            BleakClient=make_client,
+        )
+        app = Dashboard({}, "192.0.2.1", 8000)
+        with patch.object(server, "SCAN_SECONDS", 0.2), patch.object(server, "SCAN_SETTLE_SECONDS", 0.01), \
+                patch.dict("sys.modules", {"bleak": fake_bleak}):
+            await app.scan()
+
+        self.assertEqual(probed_targets, [discovered["02:00:00:12:34:56"][0]])
+        self.assertEqual(
+            [(d["address"], d["name"], d["wsup_service"]) for d in app.devices],
+            [
+                ("02:00:00:12:34:56", "Rest Baby123456", True),
+                ("24:DC:C3:12:34:58", "RIOT Plus123458", True),
+            ],
+        )
+
+    async def test_scan_falls_back_to_address_on_timeout_and_marks_inspect_failed(self):
+        import server
+        discovered = {
+            "02:00:00:12:34:56": (
+                types.SimpleNamespace(address="02:00:00:12:34:56", name="Rest Baby123456"),
+                types.SimpleNamespace(local_name="Rest Baby123456", rssi=-52, service_uuids=[]),
+            ),
+        }
+
+        class FakeScanner:
+            find_device_by_address = AsyncMock(return_value="resolved-ble-device")
+
+            def __init__(self, detection_callback=None, **_kw):
+                self.detection_callback = detection_callback
+                self.discovered_devices_and_advertisement_data = discovered
+
+            async def __aenter__(self):
+                if self.detection_callback:
+                    for dev, ad in discovered.values():
+                        self.detection_callback(dev, ad)
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        probed_targets = []
+
+        def failing_client(target, timeout=15):
+            probed_targets.append(target)
+            context = Mock()
+            context.__aenter__ = AsyncMock(side_effect=asyncio.TimeoutError())
+            context.__aexit__ = AsyncMock(return_value=False)
+            return context
+
+        fake_bleak = types.SimpleNamespace(BleakScanner=FakeScanner, BleakClient=failing_client)
+        app = Dashboard({}, "192.0.2.1", 8000)
+        with patch.object(server, "SCAN_SECONDS", 0.2), patch.object(server, "SCAN_SETTLE_SECONDS", 0.01), \
+                patch.object(server.sys, "platform", "linux"), \
+                patch.dict("sys.modules", {"bleak": fake_bleak}):
+            await app.scan()
+
+        self.assertEqual(probed_targets, [discovered["02:00:00:12:34:56"][0], "resolved-ble-device"])
+        self.assertTrue(app.devices[0]["inspect_failed"])
+        self.assertFalse(app.devices[0]["wsup_service"])
+
+    async def test_scan_ignores_disconnect_eoferror_after_reading_services(self):
+        import server
+        from stock_protocol import SERVICE
+
+        discovered = {
+            "02:00:00:12:34:56": (
+                types.SimpleNamespace(address="02:00:00:12:34:56", name="Unnamed"),
+                types.SimpleNamespace(local_name=None, rssi=-48, service_uuids=[], manufacturer_data={0x0434: b"IM"}),
+            ),
+        }
+
+        class FakeScanner:
+            def __init__(self, detection_callback=None, **_kw):
+                self.detection_callback = detection_callback
+                self.discovered_devices_and_advertisement_data = discovered
+
+            async def __aenter__(self):
+                if self.detection_callback:
+                    for dev, ad in discovered.values():
+                        self.detection_callback(dev, ad)
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class FakeServices:
+            def __iter__(self):
+                return iter([types.SimpleNamespace(uuid=SERVICE)])
+
+            def get_service(self, uuid):
+                return object() if uuid == SERVICE else None
+
+        def client_with_disconnect_eof(target, timeout=15):
+            client = Mock()
+            client.services = FakeServices()
+            context = Mock()
+            context.__aenter__ = AsyncMock(return_value=client)
+            context.__aexit__ = AsyncMock(side_effect=EOFError())
+            return context
+
+        fake_bleak = types.SimpleNamespace(BleakScanner=FakeScanner, BleakClient=client_with_disconnect_eof)
+        app = Dashboard({}, "192.0.2.1", 8000)
+        with patch.object(server, "SCAN_SECONDS", 0.2), patch.object(server, "SCAN_SETTLE_SECONDS", 0.01), \
+                patch.dict("sys.modules", {"bleak": fake_bleak}):
+            await app.scan()
+
+        self.assertEqual(len(app.devices), 1)
+        self.assertTrue(app.devices[0]["wsup_service"])
+        self.assertNotIn("inspect_failed", app.devices[0])
 
 
 class InstallRecord(unittest.TestCase):

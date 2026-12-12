@@ -1,0 +1,241 @@
+# Release / universal OTA image for Hatch Rest Baby (hw_type 6, 11.0.0).
+# Secret-free: uses provisioning encryption, generated OTA password, hatch_web UI, fallback, and updater.
+substitutions:
+  name: hatch
+  friendly_name: Hatch
+  release_version: "dev-baby"
+  update_source: "http://hatch-updates.invalid/manifest.json"
+  update_source_early: "http://hatch-updates.invalid/manifest-early.json"
+  update_public_key: ""
+  update_unsigned: "true"
+  auto_update_hour: "2"
+  fallback_never_good: "false"
+  crash_at_start: "false"
+
+packages:
+  hatch: !include hatch-baby.yaml
+
+esphome:
+  project:
+    name: "hatch.baby-esphome"
+    version: "${release_version}"
+  on_boot:
+  - priority: 200
+    then:
+    - lambda: |-
+        id(apply_update_address).execute();
+        if (${crash_at_start}) { ESP_LOGE("test", "hatch-test-build: falling over on purpose"); delay(3000); abort(); }
+
+external_components:
+- source:
+    type: local
+    path: components
+  components:
+  - hatch_web
+  - hatch_fallback
+  - hatch_update
+
+hatch_fallback:
+  id: firmware_fallback
+  never_good: ${fallback_never_good}
+
+http_request:
+  verify_ssl: true
+  timeout: 10s
+
+update:
+- platform: hatch_update
+  id: firmware_update
+  name: Firmware
+  update_interval: 12h
+  public_key: "${update_public_key}"
+  unsigned: ${update_unsigned}
+
+switch:
+- platform: template
+  id: early_updates
+  name: Early Updates
+  icon: mdi:test-tube
+  entity_category: config
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_OFF
+  on_turn_on:
+  - script.execute: apply_update_address
+  on_turn_off:
+  - script.execute: apply_update_address
+- platform: template
+  id: auto_update
+  name: Automatic Updates
+  icon: mdi:update
+  entity_category: config
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_OFF
+
+text:
+- platform: template
+  id: update_address
+  name: Update Address
+  icon: mdi:link-variant
+  entity_category: config
+  mode: text
+  optimistic: true
+  restore_value: true
+  max_length: 200
+  initial_value: ""
+  on_value:
+  - script.execute: apply_update_address
+
+text_sensor:
+- platform: template
+  name: Firmware Trial
+  icon: mdi:shield-check
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(firmware_fallback).text();
+- platform: template
+  id: hatch_web_time_zone
+  name: Time Zone
+  icon: mdi:map-clock
+  entity_category: diagnostic
+  update_interval: never
+
+script:
+- id: apply_update_address
+  then:
+  - lambda: |-
+      std::string custom = id(update_address).state;
+      if (!hatch_web::access::update_address_ok(custom)) custom.clear();
+      if (!custom.empty()) id(firmware_update).set_source_url(custom, "");
+      else if (id(early_updates).state) id(firmware_update).set_source_url("${update_source_early}", "early");
+      else id(firmware_update).set_source_url("${update_source}", "stable");
+
+hatch_web:
+  id: hatch_web_page
+  controller_id: hatch_controller
+  light_id: night_light
+  media_player_id: player
+  source_id: sd_cache_source
+  clock_light_id: clock_light
+  display_id: clock_display
+  loop_switch_id: loop_sound
+  clock_switch_id: show_clock
+  display_text_id: display_text
+  clock_follow_switch_id: clock_follows_light
+  lock_switch_id: toddler_lock
+  rainbow_switch_id: rainbow_switch
+  volume_limit_id: volume_limit
+  pulse_strength_id: pulse_strength
+  amplifier_problem_id: amplifier_problem
+  restart_reason_id: restart_reason
+  start_count_id: start_count
+  time_zone_id: hatch_web_time_zone
+  update_id: firmware_update
+  auto_update_id: auto_update
+  early_update_id: early_updates
+  update_address_id: update_address
+  optional_password: true
+  voice_prompts: true
+  starter_ring: true
+  forget_stock_data: true
+  setup_ap: true
+  setup_ap_password: fixed
+  generated_ota_password: esphome_ota
+
+api:
+  encryption:
+    key: !remove
+  actions:
+  - action: web_password_forget
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_web_page).forget_browser_password();
+        error_message: The page has no sign-in, or the Hatch could not save the change
+  - action: hatch_request
+    supports_response: only
+    variables:
+      body: string
+    then:
+    - api.respond:
+        data: !lambda |-
+          id(hatch_web_page).ha_request(body, root);
+  - action: hatch_items
+    supports_response: only
+    variables:
+      offset: int
+    then:
+    - api.respond:
+        data: !lambda |-
+          id(hatch_web_page).ha_items(offset, root);
+  - action: web_show_address
+    variables: {}
+    then:
+    - lambda: id(hatch_web_page).show_address();
+  - action: start_over
+    variables: {}
+    then:
+    - lambda: id(hatch_web_page).start_over();
+
+ota:
+- id: !extend esphome_ota
+  encryption: !remove
+  password: hatch-update-placeholder
+- platform: http_request
+  id: http_ota
+
+provisioning:
+  timeout: 4294967295ms
+
+wifi:
+  ssid: !remove
+  password: !remove
+  ap:
+    password: ""
+    ap_timeout: 15s
+
+time:
+- id: !extend ha_time
+  timezone: America/Chicago
+- id: !extend sntp_time
+  timezone: America/Chicago
+
+media_source:
+- id: !extend sd_cache_source
+  voice_prompts: true
+
+binary_sensor:
+- id: !extend btn_bottom
+  on_multi_click:
+  - timing:
+    - ON for at most 1s
+    - OFF for at most 0.6s
+    - ON for at most 1s
+    - OFF for at least 0.2s
+    then:
+    - lambda: id(hatch_web_page).open_setup();
+
+interval:
+- interval: 30s
+  then:
+  - lambda: |-
+      if (!id(auto_update).state || !id(hatch_controller).clock_set() || id(hatch_web_page).radio_taken()) return;
+      id(hatch_controller).settle_clock();
+      auto now = id(ha_time).now();
+      if (!now.is_valid()) now = id(sntp_time).now();
+      if (!now.is_valid() || now.hour != ${auto_update_hour}) return;
+      id(firmware_update).night(now.day_of_year, now.minute);
+- interval: 250ms
+  then:
+  - lambda: |-
+      id(firmware_fallback).set_network_held(id(hatch_web_page).radio_taken());
+      if (id(hatch_web_page).page_answered()) id(firmware_fallback).note_page_answered();
+      id(hatch_web_page).set_update_on_trial(!id(firmware_fallback).proven());
+      id(hatch_web_page).set_update_check(id(firmware_update).checked(), id(firmware_update).refused());
+      id(hatch_web_page).set_update_older(id(firmware_update).offered_older());
+      if (const std::string refused = id(firmware_update).take_note(); !refused.empty())
+        id(hatch_controller).note("the Hatch", refused.c_str());
+      static uint32_t down = 0;
+      if (!id(btn_bottom).state) { down = 0; return; }
+      if (down == 0) down = millis() | 1u;
+      if (millis() - down >= 10000) { down = 0; id(hatch_web_page).start_over(); }

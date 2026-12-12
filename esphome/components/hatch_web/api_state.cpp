@@ -1,7 +1,10 @@
 // The Hatch's page, what it reads: the state, what stays until the next start, the touch ring and the schedules,
 // what happened lately, and the card's sound files (web_api.h).
 #include "web_api.h"
+#if __has_include("esphome/components/hatch_plus_power/battery_display.h")
 #include "esphome/components/hatch_plus_power/battery_display.h"
+#define USE_HATCH_WEB_BATTERY_DISPLAY
+#endif
 #include "esphome/components/sd_cache/recordings.h"
 
 namespace esphome::hatch_web {
@@ -92,8 +95,10 @@ Reply Api::state_(const access::Where &where) {
   power["wireless"] = p.wireless;
   if (p.battery >= 0 && (p.external || p.wireless)) {
     power["charging"] = p.charging;
+#ifdef USE_HATCH_WEB_BATTERY_DISPLAY
     // How long until it reads full, by the rates the shown level rises with while charging (an estimate).
     if (p.charging) power["full_min"] = static_cast<int>(std::lround(hatch_plus_power::BatteryDisplay::minutes_to_full(p.battery)));
+#endif
   }
   const auto l = dev_.light();
   auto light = doc["light"].to<JsonObject>();

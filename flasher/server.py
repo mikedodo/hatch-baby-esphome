@@ -38,6 +38,10 @@ BLE_LEAVE_SECONDS = 10
 # Step 6: looking for the Hatch on the home Wi-Fi once it is set up.
 FIND_INTERVAL_SECONDS = 3
 FIND_HTTP_TIMEOUT = 3
+SCAN_SECONDS = 15
+SCAN_SETTLE_SECONDS = 0.5
+HATCH_MANUFACTURER_ID = 0x0434
+SCAN_NAME_PREFIXES = ("riot", "hatch", "rest baby", "restbaby")
 SETUP_NAME = re.compile(r"hatch-[0-9a-f]{6}")
 IMAGE_SIZE_ERROR = (f"Image must be between 1 and {MAX_IMAGE_BYTES} bytes: a firmware slot on a Hatch holds "
                     f"{SLOT_BYTES} bytes (3 MB) and 64 KB of it is kept free")
@@ -262,6 +266,20 @@ class ble_session:
         except (Exception, asyncio.TimeoutError):   # timed out, or the unit had already gone
             pass
         return False
+
+
+async def resolve_ble_target(address, timeout=20):
+    """On Linux BlueZ, find_device_by_address uses DuplicateData=False by default and can miss a device
+    that was just seen during scan(). Resolve with DuplicateData=True when available."""
+    import bleak
+    scanner_cls = getattr(bleak, "BleakScanner", None)
+    if sys.platform.startswith("linux") and scanner_cls is not None and hasattr(scanner_cls, "find_device_by_address"):
+        found = await scanner_cls.find_device_by_address(
+            address, timeout=timeout, bluez={"filters": {"DuplicateData": True}}
+        )
+        if found is not None:
+            return found
+    return address
 
 
 def resolve_host(host):
@@ -614,7 +632,8 @@ class Dashboard:
 
     async def _wifi_operation(self, body, configure):
         from bleak import BleakClient
-        async with BleakClient(body["address"], timeout=20) as client:
+        target = await resolve_ble_target(body["address"], timeout=20)
+        async with ble_session(BleakClient(target, timeout=20)) as client:
             if client.services.get_service(SERVICE) is None:
                 raise WifiError("Selected device lacks the setup service; nothing sent")
             session = WifiSession(client, self)
@@ -644,7 +663,8 @@ class Dashboard:
 
     async def probe(self, body):
         from bleak import BleakClient
-        async with BleakClient(body["address"], timeout=20) as client:
+        target = await resolve_ble_target(body["address"], timeout=20)
+        async with ble_session(BleakClient(target, timeout=20)) as client:
             with self.lock:
                 self.operation = READING   # connected: the page shows the second stage
             info = await read_device_info(client, body["address"])
@@ -653,29 +673,86 @@ class Dashboard:
             self.operation = "Read the Hatch"
         self.event(f"{info['model']}, stock firmware {info['firmware']}, hardware {info['hardware']}: {info['verdict']}")
 
+    async def _inspect_candidate(self, ble_device, address):
+        from bleak import BleakClient
+
+        async def check(target, timeout):
+            async with ble_session(BleakClient(target, timeout=timeout)) as client:
+                has_wsup = client.services.get_service(SERVICE) is not None
+                services = [] if has_wsup else [s.uuid for s in client.services]
+                return has_wsup, services
+
+        if ble_device is not None:
+            try:
+                return await check(ble_device, timeout=8)
+            except Exception:
+                pass
+        target = await resolve_ble_target(address, timeout=15)
+        return await check(target, timeout=15)
+
     async def scan(self):
         from bleak import BleakScanner
-        self.event("Scanning for 15 seconds")
-        found = await BleakScanner.discover(timeout=15, return_adv=True)
-        devices = [dict(address=d.address,name=ad.local_name or d.name or "Unnamed",rssi=ad.rssi,
-                        wsup_service=SERVICE in [s.lower() for s in (ad.service_uuids or [])])
-                   for d,ad in found.values()]
+        self.event(f"Scanning for up to {SCAN_SECONDS} seconds")
+        loop = asyncio.get_running_loop()
+        candidate_seen = asyncio.Event()
+        seen = {}
+
+        def is_candidate(d, ad):
+            name = (ad.local_name or d.name or "").lower()
+            uuids = [s.lower() for s in (ad.service_uuids or [])]
+            mfg = getattr(ad, "manufacturer_data", None) or {}
+            return SERVICE in uuids or HATCH_MANUFACTURER_ID in mfg or name.startswith(SCAN_NAME_PREFIXES)
+
+        def on_detect(d, ad):
+            seen[d.address] = (d, ad)
+            if is_candidate(d, ad):
+                loop.call_soon_threadsafe(candidate_seen.set)
+
+        scanner_kwargs = {"bluez": {"filters": {"DuplicateData": True}}} if sys.platform.startswith("linux") else {}
+        async with BleakScanner(detection_callback=on_detect, **scanner_kwargs) as scanner:
+            deadline = loop.time() + SCAN_SECONDS
+            try:
+                await asyncio.wait_for(candidate_seen.wait(), SCAN_SECONDS)
+                remaining = deadline - loop.time()
+                if remaining > 0:
+                    await asyncio.sleep(min(SCAN_SETTLE_SECONDS, remaining))
+            except asyncio.TimeoutError:
+                pass
+            found = getattr(scanner, "discovered_devices_and_advertisement_data", None) or seen
+
+        ble_devices = {d.address: d for d, _ in found.values()}
+        discovered = [dict(address=d.address, name=ad.local_name or d.name or "Unnamed", rssi=ad.rssi,
+                           wsup_service=SERVICE in [s.lower() for s in (ad.service_uuids or [])],
+                           hatch_mfg=HATCH_MANUFACTURER_ID in (getattr(ad, "manufacturer_data", None) or {}))
+                      for d, ad in found.values()]
         # Hatch can omit its custom UUID from advertisements. Probe candidates
         # read-only before enabling an explicit flash selection.
-        from bleak import BleakClient
-        devices = [d for d in devices if d["wsup_service"] or d["name"].startswith(("RIOT", "Hatch"))]
+        devices = [{k: v for k, v in d.items() if k != "hatch_mfg"}
+                   for d in discovered
+                   if d["wsup_service"] or d["hatch_mfg"] or d["name"].lower().startswith(SCAN_NAME_PREFIXES)]
+        if any(not d["wsup_service"] for d in devices):
+            await asyncio.sleep(0.2)
         for device in devices:
             if not device["wsup_service"]:
                 try:
-                    async with BleakClient(device["address"], timeout=10) as client:
-                        device["wsup_service"] = client.services.get_service(SERVICE) is not None
+                    has_wsup, services = await self._inspect_candidate(ble_devices.get(device["address"]), device["address"])
+                    device["wsup_service"] = has_wsup
+                    if not has_wsup:
+                        self.event(f"{device['name']} lacks stock service {SERVICE}; services: {', '.join(services) or 'none'}")
                 except Exception as exc:
-                    self.event(f"Could not inspect {device['name']}: {exc}")
-        devices.sort(key=lambda d:(not d["wsup_service"],-d["rssi"]))
+                    device["inspect_failed"] = True
+                    detail = str(exc) or exc.__class__.__name__
+                    self.event(f"Could not inspect {device['name']}: {detail}")
+        devices.sort(key=lambda d: (not d["wsup_service"], -(d["rssi"] if d["rssi"] is not None else -127)))
         with self.lock:
             self.devices = devices
             self.operation = "Scan finished"
-        self.event(f"Found {len(devices)} Bluetooth device(s)")
+        if not devices and discovered:
+            seen_names = sorted({d["name"] for d in discovered if d["name"] != "Unnamed"})
+            summary = ", ".join(seen_names[:10]) or "unnamed only"
+            self.event(f"Found 0 matching Hatches ({len(discovered)} BLE device(s) seen: {summary})")
+        else:
+            self.event(f"Found {len(devices)} Bluetooth device(s)")
     def flash_reply(self, reply):
         """Display selected diagnostic fields only; never raw JSON or command echoes."""
         fields = {}
@@ -727,7 +804,8 @@ class Dashboard:
         from bleak import BleakClient
         address, image = body["address"], body["image"]
         token = secrets.token_urlsafe(12)
-        async with ble_session(BleakClient(address, timeout=20)) as client:
+        target = await resolve_ble_target(address, timeout=20)
+        async with ble_session(BleakClient(target, timeout=20)) as client:
             if client.services.get_service(SERVICE) is None:
                 raise ValueError("Selected device does not expose the stock BLE control service; nothing sent")
             info = await read_device_info(client, address)

@@ -216,8 +216,12 @@ inline void Call::perform() { parent_->state = value_; if(parent_->on_control)pa
 // components/hatch_night_light/effects_math.h; hatch_plus checks at compile time that it numbers them the same).
 namespace hatch_night_light {
 namespace effects {
-enum Kind : uint8_t { NONE = 0, RAINBOW = 1, CANDLE = 2, OCEAN = 3, BREATHING = 4, SOUND = 5, AURORA = 6, SUNSET = 7, TWINKLE = 8 };
-inline constexpr uint8_t KIND_COUNT = 9;
+enum Kind : uint8_t {
+  NONE = 0, RAINBOW = 1, CANDLE = 2, OCEAN = 3, BREATHING = 4, SOUND = 5, AURORA = 6, SUNSET = 7, TWINKLE = 8,
+  SKIN_TO_SKIN = 9, SILENT_DRIFT = 10, COASTAL_MIST = 11, INFANT_MASSAGE = 12, MORNING_DEW = 13, MORNING_GLORY = 14,
+  AMETHYST = 15, CHERRY_BLOSSOM = 16,
+};
+inline constexpr uint8_t KIND_COUNT = 17;
 }
 class HatchNightLight {
  public:

@@ -1,7 +1,7 @@
 /* ---------- sounds: names for what is on the card ---------- */
 const LIB = "hatch-library://";
 const prettyName = (file) => {
-  let s = file.replace(/\.[a-z0-9]+$/i, "").replace(/_\d{8}$/, "").replace(/^(Be)?RIOT_?/, "").replace(/^TFB_/, "").replace(/_?(CG|MF)V\d+\b/g, "").replace(/_?SMA_\d+/g, "");
+  let s = file.replace(/\.[a-z0-9]+$/i, "").replace(/_\d{8}$/, "").replace(/^(DVT)?HatchBaby_/, "").replace(/^(Be)?RIOT_?/, "").replace(/^TFB_/, "").replace(/_?(CG|MF)V\d+\b/g, "").replace(/_?SMA_\d+/g, "");
   const rise = /TTR/.test(s);
   s = s.replace(/TTR/g, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim();
   return rise ? `${s} (time to rise)` : s;

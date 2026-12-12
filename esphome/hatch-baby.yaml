@@ -1,0 +1,1225 @@
+# Hatch Rest Baby (hw_type 6, 11.0.0) ESPHome base configuration.
+# Private build: provide esphome/secrets.yaml with wifi_ssid, wifi_password, and encryption_key.
+# For a universal secret-free OTA image (with web UI, fallback, and updater), build hatch-baby-release.yaml.
+substitutions:
+  name: hatch-baby
+  friendly_name: Hatch Baby
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true
+  comment: 'Hatch Rest Baby ESPHome firmware'
+  on_boot:
+  - priority: 600
+    then:
+    - lambda: |-
+        static ESPPreferenceObject pref = global_preferences->make_preference<uint32_t>(0x48535443UL);
+        uint32_t count = 0;
+        pref.load(&count);
+        count++;
+        pref.save(&count);
+        global_preferences->sync();
+        id(start_count).publish_state(count);
+  - priority: -100
+    then:
+    - script.execute: update_display
+    - lambda: id(sd_cache_source).set_enabled(id(sd_cache_enabled).state);
+    - lambda: id(brightness_scale).publish_state("stock");
+    - lambda: id(hatch_controller).set_volume_limit(id(player).volume_limit());
+
+esp32:
+  board: esp32dev
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      enable_ota_rollback: true
+    sdkconfig_options:
+      CONFIG_LWIP_SNTP_MAX_SERVERS: "3"
+
+psram:
+  mode: quad
+  speed: 80MHz
+
+logger:
+  baud_rate: 921600
+  tx_buffer_size: 2048
+
+api:
+  encryption:
+    key: !secret encryption_key
+  reboot_timeout: 0s
+  actions:
+  - action: configure_local_controls
+    variables:
+      clock_24h: bool
+      clock_mode: int
+      clock_days: int
+      clock_start: int
+      clock_end: int
+      lock_mode: int
+      lock_days: int
+      lock_start: int
+      lock_end: int
+    then:
+    - lambda: |-
+        using namespace esphome::hatch_plus;
+        auto settings = id(hatch_controller).local_settings();
+        settings.clock_24h = clock_24h;
+        if (!assign_local_rule(settings.clock, clock_mode, clock_days, clock_start, clock_end) ||
+            !assign_local_rule(settings.lock, lock_mode, lock_days, lock_start, lock_end) ||
+            !id(hatch_controller).set_local_settings(settings)) {
+          ESP_LOGW("hatch", "Could not save clock and Child Lock settings");
+        }
+  - action: send_text
+    variables:
+      message: string
+    then:
+    - lambda: id(clock_display).show_scrolling_text_once(message);
+  - action: store_preset
+    variables:
+      index: int
+      name: string
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).store_preset(index, name);
+        error_message: Preset save failed; use slot 0-9 and check device log
+  - action: apply_preset
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();
+          return id(hatch_controller).apply_preset(index);
+        error_message: Preset apply failed; use a saved slot 0-9 and check device log
+  - action: favorite_capture
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).capture(index);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_clock
+    variables:
+      index: int
+      brightness: float
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_clock(index, brightness);
+        error_message: No favourite in that slot
+  - action: favorite_name
+    variables:
+      index: int
+      name: string
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_name(index, name);
+        error_message: No favourite in that slot, or not a name it can keep
+  - action: favorite_timer
+    variables:
+      index: int
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_favorite_timer(index, minutes);
+        error_message: That favourite cannot take a length
+  - action: clock_hold
+    variables:
+      brightness: float
+    then:
+    - lambda: id(hatch_controller).hold_clock(brightness);
+  - action: favorite_configure
+    variables:
+      index: int
+      uri: string
+      repeat: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).configure_favorite(index, uri, repeat);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_play
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();
+          return id(hatch_controller).play(index);
+        error_message: Favorite operation failed; check device log
+  - action: favorite_erase
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).erase(index);
+        error_message: Favorite operation failed; check device log
+  - action: routine_next_step
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).next_routine_step();
+        error_message: No local routine is running
+  - action: routine_snooze
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).snooze_schedule();
+        error_message: No wake-up alarm is available to snooze
+  - action: set_wake_alarms
+    variables:
+      enabled: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto settings = id(hatch_controller).local_settings();
+          settings.alarms_enabled = enabled;
+          return id(hatch_controller).set_local_settings(settings);
+        error_message: Could not save the alarm setting
+  - action: favorite_next
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();
+          return id(hatch_controller).next();
+        error_message: Favorite operation failed; check device log
+  - action: favorite_previous
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          auto by_hand = id(hatch_controller).by_hand();
+          return id(hatch_controller).previous();
+        error_message: Favorite operation failed; check device log
+  - action: schedule_set
+    variables:
+      index: int
+      days: int
+      hour: int
+      minute: int
+      slot: int
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule(index, days, hour, minute, slot, minutes);
+        error_message: Schedule not saved; check the values
+  - action: schedule_start_next
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).start_next_schedule();
+        error_message: No schedule is due in the next six hours, or the Hatch does not know the time
+  - action: more_time
+    variables:
+      minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).more_time(minutes);
+        error_message: Nothing to give more time to
+  - action: schedule_fade
+    variables:
+      index: int
+      fade_in: int
+      fade_out: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_fades(index, fade_in, fade_out);
+        error_message: No schedule in that entry (0-7), or minutes outside 0-60
+  - action: schedule_sunrise
+    variables:
+      index: int
+      sunrise: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_sunrise(index, sunrise);
+        error_message: No schedule in that entry (0-7)
+  - action: schedule_options
+    variables:
+      index: int
+      sound_in: int
+      once: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_options(index, sound_in, once);
+        error_message: No schedule in that entry (0-7), or sound_in outside 0-60
+  - action: schedule_alarm
+    variables:
+      index: int
+      wake_alarm: bool
+      snooze_minutes: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_alarm(index, wake_alarm, snooze_minutes);
+        error_message: No schedule in that entry (0-7), snooze_minutes outside 0-60, or its favourite is a named preset
+  - action: schedule_skip
+    variables:
+      index: int
+      times: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_skip(index, times);
+        error_message: No schedule in that entry (0-7), or times outside 0-60
+  - action: schedule_pause
+    variables:
+      index: int
+      paused: bool
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_schedule_paused(index, paused);
+        error_message: No schedule in that entry (0-7)
+  - action: schedule_clear
+    variables:
+      index: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).clear_schedule(index);
+        error_message: Schedule not cleared
+  - action: night_light_capture
+    variables: {}
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).capture_night_light();
+        error_message: Turn the night light on first, the way the button should have it
+    - component.update: night_button_light
+  - action: night_light_set
+    variables:
+      red: int
+      green: int
+      blue: int
+      white: int
+      brightness: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_night_light(red / 255.0f, green / 255.0f, blue / 255.0f, white / 255.0f,
+                                                      brightness / 100.0f);
+        error_message: Not a light the night-light button can have
+    - component.update: night_button_light
+  - action: night_light_toggle
+    variables: {}
+    then:
+    - lambda: id(hatch_controller).night_light_toggle();
+  - action: button_event
+    variables:
+      button_name: string
+      pressed: bool
+    then:
+    - lambda: id(hatch_controller).button_event(button_name, pressed);
+  - action: ring_count_set
+    variables:
+      count: int
+    then:
+    - api.respond:
+        success: !lambda |-
+          return id(hatch_controller).set_ring_count(count);
+        error_message: Ring size not saved
+  - action: media_seek
+    variables:
+      position: float
+      duration: float
+    then:
+    - api.respond:
+        success: !lambda |-
+          if (!(position >= 0.0f) || !(duration >= 0.0f) || position > 86400.0f || duration > 86400.0f) return false;
+          return id(sd_cache_source).seek(uint32_t(position * 1000.0f), uint32_t(duration * 1000.0f));
+        error_message: Nothing is playing that can be moved
+  - action: library_page
+    variables:
+      directory: string
+      offset: int
+      limit: int
+    then:
+    - api.respond:
+        data: !lambda |-
+          if (offset < 0 || limit < 1 || limit > 64) {
+            root["error"] = "Invalid offset or limit";
+            return;
+          }
+          auto page = id(sd_cache_source).library_page(directory, offset, limit);
+          root["error"] = page.error;
+          root["next_offset"] = page.next_offset;
+          root["has_more"] = page.has_more;
+          auto entries = root["entries"].to<JsonArray>();
+          for (const auto &entry : page.entries) {
+            auto item = entries.add<JsonObject>();
+            item["name"] = entry.name;
+            item["uri"] = entry.uri;
+            item["is_directory"] = entry.is_directory;
+            item["size_bytes"] = entry.size_bytes;
+          }
+  - action: library_read
+    variables:
+      path: string
+      offset: int
+      length: int
+    then:
+    - api.respond:
+        data: !lambda |-
+          auto chunk = id(sd_cache_source).library_read(path, offset, length);
+          root["error"] = chunk.error;
+          root["size_bytes"] = chunk.size_bytes;
+          root["offset"] = offset;
+          root["length"] = chunk.data.size();
+          root["data"] = base64_encode(chunk.data.data(), chunk.data.size());
+  - action: library_fetch
+    variables:
+      url: string
+      path: string
+      replace: bool
+    then:
+    - api.respond:
+        data: !lambda |-
+          const std::string error = id(sd_cache_source).library_fetch(url, path, replace);
+          root["started"] = error.empty();
+          root["error"] = error;
+  - action: library_fetch_status
+    variables: {}
+    then:
+    - api.respond:
+        data: !lambda |-
+          const auto status = id(sd_cache_source).library_fetch_status();
+          root["state"] = esphome::sd_cache::fetch::state_name(status.state);
+          root["received"] = status.received;
+          root["total"] = status.total;
+          root["path"] = status.path;
+          root["error"] = status.error;
+  - action: library_fetch_cancel
+    variables: {}
+    then:
+    - lambda: id(sd_cache_source).library_fetch_cancel();
+  - action: recording_begin
+    supports_response: only
+    variables:
+      name: string
+      size: int
+      crc: string
+    then:
+    - api.respond:
+        data: !lambda |-
+          const auto reply = id(sd_cache_source).recording_pieces_begin(name, size, crc);
+          root["error"] = reply.error;
+          root["transfer"] = reply.transfer;
+          root["path"] = reply.path;
+          root["next"] = reply.next;
+          root["piece"] = esphome::sd_cache::recordings::pieces::PIECE_BYTES;
+  - action: recording_piece
+    supports_response: only
+    variables:
+      transfer: int
+      offset: int
+      b64: string
+    then:
+    - api.respond:
+        data: !lambda |-
+          const auto reply = id(sd_cache_source).recording_pieces_put(transfer, offset, b64.c_str(), b64.size());
+          root["error"] = reply.error;
+          root["next"] = reply.next;
+          root["wait"] = reply.wait;
+  - action: recording_finish
+    supports_response: only
+    variables:
+      transfer: int
+    then:
+    - api.respond:
+        data: !lambda |-
+          const auto reply = id(sd_cache_source).recording_pieces_finish(transfer);
+          root["error"] = reply.error;
+          root["next"] = reply.next;
+          root["wait"] = reply.wait;
+          root["path"] = reply.path;
+  - action: recording_cancel
+    variables:
+      transfer: int
+    then:
+    - lambda: id(sd_cache_source).recording_pieces_cancel(transfer);
+
+ota:
+- platform: esphome
+  id: esphome_ota
+  encryption: {}
+
+safe_mode: null
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+
+time:
+- platform: homeassistant
+  id: ha_time
+  on_time_sync:
+  - lambda: id(hatch_controller).mark_clock_set();
+  - script.execute: update_display
+- platform: sntp
+  id: sntp_time
+  servers:
+  - pool.ntp.org
+  - time.cloudflare.com
+  - time.google.com
+  on_time_sync:
+  - lambda: if (esphome::hatch_plus::internet_time_arrived()) id(hatch_controller).mark_clock_set();
+  - script.execute: update_display
+
+# I2C bus 0 (stock 401d1dec): GPIO0 SDA, GPIO22 SCL, 400 kHz, external pull-ups.
+# Hosts both the 0x55 display/touch/GPIO MCU and the 0x2A NTP8918 amplifier.
+i2c:
+- id: baby_bus
+  sda:
+    number: GPIO0
+    ignore_strapping_warning: true
+  scl: GPIO22
+  sda_pullup_enabled: false
+  scl_pullup_enabled: false
+  frequency: 400kHz
+  scan: false
+
+hatch_baby:
+  id: baby_hw
+  i2c_id: baby_bus
+  address: 0x55
+  amp_address: 0x2A
+  reset_pin:
+    number: GPIO12
+    ignore_strapping_warning: true
+  interrupt_pin: GPIO35
+  bclk_pin: 26
+  light_id: night_light
+  media_player_id: player
+  speaker_id: spk
+  amplifier_problem:
+    id: amplifier_problem
+    name: Amplifier Problem
+  touch:
+    id: touch
+    name: Touch
+    filters:
+    - delayed_on: 50ms
+    - delayed_off: 100ms
+    on_press:
+    - lambda: id(hatch_controller).button_event("touch", true);
+    on_release:
+    - lambda: id(hatch_controller).button_event("touch", false);
+  on_slider:
+  - lambda: |-
+      const char *btn = delta > 0 ? "volume_up" : "volume_down";
+      const int steps = std::min<int>(delta > 0 ? delta : -delta, 10);
+      for (int i = 0; i < steps; i++) {
+        id(hatch_controller).button_event(btn, true);
+        id(hatch_controller).button_event(btn, false);
+      }
+  on_knock:
+  - script.execute: peek_clock
+
+output:
+- platform: template
+  id: clock_brightness_output
+  type: float
+  write_action:
+  - lambda: |-
+      if (!(state > 0.0f)) {
+        id(clock_display).set_brightness(15);
+        return;
+      }
+      const uint32_t setting = state >= 1.0f ? 65535u : static_cast<uint32_t>(state * 65535.0f + 0.5f);
+      id(clock_display).set_brightness_step(static_cast<uint8_t>((setting * 21u) >> 16));
+- platform: ledc
+  id: ch_r
+  channel: 0
+  pin:
+    number: GPIO5
+    ignore_strapping_warning: true
+  frequency: 19500Hz
+  max_power: 50%
+- platform: ledc
+  id: ch_g
+  channel: 1
+  pin: GPIO18
+  frequency: 19500Hz
+  max_power: 37.5%
+- platform: ledc
+  id: ch_b
+  channel: 2
+  pin: GPIO19
+  frequency: 19500Hz
+  max_power: 25%
+- platform: ledc
+  id: ch_w
+  channel: 3
+  pin: GPIO4
+  frequency: 19500Hz
+  max_power: 25%
+
+light:
+- platform: monochromatic
+  id: clock_light
+  name: Clock Display
+  icon: mdi:clock-digital
+  output: clock_brightness_output
+  gamma_correct: 1.0
+  default_transition_length: 0s
+  restore_mode: RESTORE_DEFAULT_ON
+  initial_state:
+    brightness: 0.25
+- platform: hatch_night_light
+  id: night_light
+  output_id: night_light_output
+  icon: mdi:lightbulb-night
+  name: Night Light
+  red: ch_r
+  green: ch_g
+  blue: ch_b
+  white: ch_w
+  rainbow_switch:
+    id: rainbow_switch
+    name: Rainbow
+  effect_select:
+    id: light_effect
+    name: Light Effect
+  follows_sound:
+    level: !lambda |-
+      return id(player).audio_flowing() ? id(player).get_audio_level() : -1.0f;
+    depth: !lambda |-
+      return id(pulse_strength).state / 100.0f;
+  restore_mode: RESTORE_DEFAULT_OFF
+  default_transition_length: 1s
+
+i2s_audio:
+- id: i2s_out
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+
+speaker:
+- platform: i2s_audio
+  id: spk
+  i2s_audio_id: i2s_out
+  dac_type: external
+  i2s_dout_pin: GPIO21
+  channel: mono
+  bits_per_sample: 16bit
+  sample_rate: 48000
+
+sendspin:
+  id: sendspin_hub
+
+media_source:
+- platform: sd_cache
+  id: sd_cache_source
+  power_pin:
+    hatch_baby: baby_hw
+    number: 2
+    mode: output
+  library_enabled: true
+- platform: audio_http
+  id: http_source
+- platform: sendspin
+  id: sendspin_source
+
+media_player:
+- platform: speaker_source
+  id: player
+  name: Speaker
+  volume_initial: 0.3
+  media_pipeline:
+    speaker: spk
+    sources:
+    - sd_cache_source
+    - http_source
+    - sendspin_source
+    format: NONE
+
+select:
+- platform: template
+  id: stock_sound
+  name: Stock Sound
+  icon: mdi:music-note
+  optimistic: true
+  restore_value: true
+  initial_option: None
+  options:
+  - None
+  - Heartbeat
+  - Stream
+  - Pink Noise
+  - Dryer
+  - Ocean
+  - Wind
+  - Rain
+  - Birds
+  - Crickets
+  - Brahms
+  - Twinkle
+  - Rockabye
+  set_action:
+  - lambda: |-
+      if (x == "None") {
+        id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+        return;
+      }
+      std::string filename;
+      if (x == "Heartbeat") filename = "001_heartbeat.wav";
+      if (x == "Stream") filename = "002_waterstreamsmallclose16.wav";
+      if (x == "Pink Noise") filename = "003_pinknoise16.wav";
+      if (x == "Dryer") filename = "004_dryerclothes16.wav";
+      if (x == "Ocean") filename = "005_oceanwaves16.wav";
+      if (x == "Wind") filename = "006_wind16.wav";
+      if (x == "Rain") filename = "007_rain16.wav";
+      if (x == "Birds") filename = "009_birdschorus16.wav";
+      if (x == "Crickets") filename = "010_crickets16.wav";
+      if (x == "Brahms") filename = "011_brahms16.wav";
+      if (x == "Twinkle") filename = "013_twinkle16.wav";
+      if (x == "Rockabye") filename = "014_rockabye16.wav";
+      if (filename.empty()) return;
+      id(loop_sound).turn_on();
+      id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_REPEAT_ONE).perform();
+      id(player).make_call().set_media_url("hatch-library:///Rest_Sounds/wav/" + filename).perform();
+
+number:
+- platform: template
+  id: volume_limit
+  name: Loudest Volume
+  icon: mdi:volume-high
+  entity_category: config
+  unit_of_measurement: "%"
+  min_value: 10
+  max_value: 100
+  step: 5
+  update_interval: 60s
+  lambda: return std::round(id(player).volume_limit() * 100.0f);
+  set_action:
+  - lambda: |-
+      id(player).set_volume_limit(x / 100.0f);
+      id(hatch_controller).set_volume_limit(id(player).volume_limit());
+  - component.update: volume_limit
+- platform: template
+  id: pulse_strength
+  name: Pulse Strength
+  icon: mdi:pulse
+  entity_category: config
+  optimistic: true
+  restore_value: true
+  initial_value: 80
+  min_value: 0
+  max_value: 100
+  step: 5
+
+switch:
+- platform: template
+  id: loop_sound
+  name: Loop Sound
+  icon: mdi:repeat
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  on_turn_on:
+  - lambda: id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_REPEAT_ONE).perform();
+  on_turn_off:
+  - lambda: id(player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_REPEAT_OFF).perform();
+- platform: template
+  id: sd_cache_enabled
+  name: SD Card Cache
+  entity_category: config
+  icon: mdi:sd
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_OFF
+  on_turn_on:
+  - lambda: id(sd_cache_source).set_enabled(true);
+  on_turn_off:
+  - lambda: id(sd_cache_source).set_enabled(false);
+- platform: template
+  id: show_clock
+  name: Show Clock
+  icon: mdi:clock-digital
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  on_turn_on:
+  - script.execute: update_display
+  on_turn_off:
+  - script.execute: update_display
+- platform: template
+  id: clock_follows_light
+  name: Clock Follows Light
+  icon: mdi:brightness-auto
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_ON
+  entity_category: config
+- platform: template
+  id: clock_24h
+  name: 24-Hour Clock
+  icon: mdi:hours-24
+  entity_category: config
+  lambda: return id(hatch_controller).local_settings().clock_24h != 0;
+  turn_on_action:
+  - lambda: |-
+      auto settings = id(hatch_controller).local_settings();
+      settings.clock_24h = true;
+      id(hatch_controller).set_local_settings(settings);
+  - script.execute: update_display
+  turn_off_action:
+  - lambda: |-
+      auto settings = id(hatch_controller).local_settings();
+      settings.clock_24h = false;
+      id(hatch_controller).set_local_settings(settings);
+  - script.execute: update_display
+- platform: template
+  id: toddler_lock
+  icon: mdi:lock
+  name: Toddler Lock
+  entity_category: config
+  optimistic: true
+  restore_mode: RESTORE_DEFAULT_OFF
+  on_turn_on:
+  - lambda: id(hatch_controller).set_child_lock(true);
+  on_turn_off:
+  - lambda: id(hatch_controller).set_child_lock(false);
+
+binary_sensor:
+- platform: template
+  name: Card Problem
+  device_class: problem
+  entity_category: diagnostic
+  lambda: return id(sd_cache_source).card_problem();
+- platform: template
+  name: Sound Task Stuck
+  device_class: problem
+  entity_category: diagnostic
+  lambda: return id(sd_cache_source).task_stuck();
+- platform: template
+  name: Stream Reconnecting
+  icon: mdi:wifi-sync
+  entity_category: diagnostic
+  lambda: return id(sd_cache_source).reconnecting();
+- platform: status
+  id: ha_connected
+- platform: template
+  id: clock_held
+  name: Clock Held
+  icon: mdi:clock-check-outline
+  entity_category: diagnostic
+  lambda: return id(hatch_controller).clock_held();
+- platform: gpio
+  id: btn_brightness_up
+  entity_category: diagnostic
+  icon: mdi:brightness-7
+  name: Brightness Up Button
+  pin:
+    number: GPIO33
+    inverted: true
+  filters:
+  - delayed_on: 30ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("brightness_up", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("brightness_up", false);
+- platform: gpio
+  id: btn_brightness_down
+  entity_category: diagnostic
+  icon: mdi:brightness-5
+  name: Brightness Down Button
+  pin:
+    number: GPIO27
+    inverted: true
+  filters:
+  - delayed_on: 30ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("brightness_down", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("brightness_down", false);
+- platform: gpio
+  id: btn_night_light
+  entity_category: diagnostic
+  icon: mdi:lightbulb-night
+  name: Night Light Button
+  pin:
+    number: GPIO34
+    inverted: true
+  filters:
+  - delayed_on: 30ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("night_light", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("night_light", false);
+- platform: gpio
+  id: btn_bottom
+  entity_category: diagnostic
+  icon: mdi:gesture-tap-button
+  name: Bottom Button
+  pin:
+    number: GPIO36
+    inverted: true
+  filters:
+  - delayed_on: 30ms
+  on_press:
+  - lambda: id(hatch_controller).button_event("bottom", true);
+  on_release:
+  - lambda: id(hatch_controller).button_event("bottom", false);
+
+hatch_display:
+  id: clock_display
+  hatch_baby_id: baby_hw
+  brightness: 4
+
+text:
+- platform: template
+  id: display_text
+  name: Display Text
+  icon: mdi:form-textbox
+  mode: text
+  max_length: 128
+  optimistic: true
+  restore_value: true
+  on_value:
+  - script.execute: update_display
+
+globals:
+- id: peek_clock_active
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: peek_clock_restore_off
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+
+script:
+- id: update_display
+  mode: queued
+  then:
+  - lambda: |-
+      id(hatch_controller).settle_clock();
+      const auto now = id(ha_time).now();
+      const bool valid = now.is_valid() && id(hatch_controller).clock_set();
+      static bool had_time = false;
+      id(hatch_controller).refresh_local_settings(valid ? now.day_of_week : 0, valid ? now.hour * 60 + now.minute : 0);
+      if (!id(show_clock).state) {
+        id(clock_display).show_scrolling_text(id(display_text).state);
+      } else if (!id(hatch_controller).clock_policy_visible()) {
+        id(clock_display).show_text("");
+      } else if (!valid) {
+        if (!had_time) id(clock_display).show_text("----");
+      } else {
+        had_time = true;
+        const bool clock_24h = id(hatch_controller).local_settings().clock_24h != 0;
+        const int hour = clock_24h ? now.hour : (now.hour + 11) % 12 + 1;
+        id(clock_display).show_time(hour, now.minute, true, clock_24h);
+      }
+- id: peek_clock
+  mode: restart
+  then:
+  - lambda: |-
+      const bool light_off = !id(clock_light).remote_values.is_on() || id(clock_light).remote_values.get_brightness() <= 0.0f;
+      if (!id(peek_clock_active)) {
+        id(peek_clock_restore_off) = light_off;
+      }
+      if (!id(peek_clock_active) && id(show_clock).state && id(hatch_controller).clock_policy_visible() && !light_off) {
+        return;
+      }
+      id(peek_clock_active) = true;
+      if (light_off) {
+        auto call = id(clock_light).turn_on();
+        call.set_brightness(0.25f);
+        call.set_transition_length(0);
+        call.perform();
+      }
+      auto now = id(ha_time).now();
+      if (!now.is_valid()) now = id(sntp_time).now();
+      if (!now.is_valid() || !id(hatch_controller).clock_set()) {
+        id(clock_display).show_text_overlay("----", 5000);
+      } else {
+        const bool clock_24h = id(hatch_controller).local_settings().clock_24h != 0;
+        const int hour = clock_24h ? now.hour : (now.hour + 11) % 12 + 1;
+        id(clock_display).show_time_overlay(hour, now.minute, true, clock_24h, 5000);
+      }
+  - if:
+      condition:
+        lambda: return id(peek_clock_active);
+      then:
+      - delay: 5s
+      - lambda: |-
+          id(peek_clock_active) = false;
+          if (id(peek_clock_restore_off)) {
+            id(peek_clock_restore_off) = false;
+            auto call = id(clock_light).turn_off();
+            call.set_transition_length(0);
+            call.perform();
+          }
+
+debug:
+  update_interval: 60s
+
+sensor:
+- platform: template
+  id: current_favorite_sensor
+  name: Current Favorite
+  icon: mdi:star
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: routine_step_sensor
+  name: Routine Step
+  icon: mdi:debug-step-over
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: alarm_snooze_sensor
+  name: Alarm Snooze
+  icon: mdi:alarm-snooze
+  unit_of_measurement: min
+  accuracy_decimals: 0
+  update_interval: never
+- platform: template
+  id: alarm_snoozed_sensor
+  name: Alarm Snoozed For
+  icon: mdi:alarm-snooze
+  unit_of_measurement: min
+  accuracy_decimals: 0
+  update_interval: never
+- platform: wifi_signal
+  name: Wi-Fi Signal
+  icon: mdi:wifi
+  entity_category: diagnostic
+  update_interval: 60s
+- platform: uptime
+  name: Uptime
+  icon: mdi:timer-outline
+  entity_category: diagnostic
+- platform: debug
+  free:
+    name: Memory Free
+    entity_category: diagnostic
+  min_free:
+    name: Memory Free Lowest
+    entity_category: diagnostic
+  block:
+    name: Memory Largest Block
+    entity_category: diagnostic
+  loop_time:
+    name: Loop Time
+    entity_category: diagnostic
+- platform: template
+  id: start_count
+  name: Start Count
+  icon: mdi:counter
+  state_class: total_increasing
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: never
+- platform: template
+  name: Card Errors
+  icon: mdi:micro-sd
+  state_class: total_increasing
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(sd_cache_source).card_errors();
+- platform: template
+  name: Card Free Space
+  icon: mdi:micro-sd
+  device_class: data_size
+  state_class: measurement
+  unit_of_measurement: MB
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(sd_cache_source).card_free_mb();
+- platform: template
+  name: SD Cache Used
+  icon: mdi:micro-sd
+  device_class: data_size
+  state_class: measurement
+  unit_of_measurement: MB
+  accuracy_decimals: 1
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(sd_cache_source).cache_used_mb();
+- platform: template
+  name: SD Cache Files
+  icon: mdi:file-music
+  state_class: measurement
+  accuracy_decimals: 0
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(sd_cache_source).cache_files();
+- platform: template
+  id: media_position
+  name: Media Position
+  icon: mdi:progress-clock
+  device_class: duration
+  unit_of_measurement: s
+  accuracy_decimals: 1
+  update_interval: never
+- platform: template
+  id: media_duration
+  name: Media Duration
+  icon: mdi:timer-sand-complete
+  device_class: duration
+  unit_of_measurement: s
+  accuracy_decimals: 1
+  update_interval: never
+
+text_sensor:
+- platform: debug
+  reset_reason:
+    id: restart_reason
+    name: Restart Reason
+    icon: mdi:restart-alert
+    entity_category: diagnostic
+- platform: template
+  id: now_playing
+  name: Now Playing
+  icon: mdi:music-note
+  update_interval: never
+- platform: template
+  id: schedule_decision
+  name: Schedule Decision
+  icon: mdi:calendar-check
+  update_interval: never
+- platform: template
+  id: night_button_light
+  name: Night-Light Button Light
+  icon: mdi:lightbulb-night
+  entity_category: diagnostic
+  update_interval: 60s
+  lambda: return id(hatch_controller).night_light_text();
+- platform: template
+  id: brightness_scale
+  name: Brightness Scale
+  icon: mdi:brightness-percent
+  entity_category: diagnostic
+  update_interval: never
+
+interval:
+- interval: 1s
+  then:
+  - lambda: |-
+      if (id(hatch_controller).clock_tick()) id(update_display).execute();
+      static esphome::sd_cache::PositionReporter reporter;
+      static uint32_t sent_duration = UINT32_MAX;
+      static std::string sent_uri = "?";
+      const int32_t position = id(sd_cache_source).position_ms();
+      if (reporter.due(millis(), position, id(sd_cache_source).is_moving()))
+        id(media_position).publish_state(position < 0 ? NAN : position / 1000.0f);
+      const uint32_t duration = id(sd_cache_source).duration_ms();
+      if (duration != sent_duration) {
+        sent_duration = duration;
+        id(media_duration).publish_state(duration == 0 ? NAN : duration / 1000.0f);
+      }
+      const std::string &uri = id(sd_cache_source).current_uri();
+      if (uri != sent_uri) {
+        sent_uri = uri;
+        id(now_playing).publish_state(uri);
+      }
+- interval: 2s
+  then:
+  - lambda: |-
+      if (!id(baby_hw).mcu_ready()) return;
+      const bool joined = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
+      const uint8_t wifi_colour = joined ? esphome::hatch_baby::STATUS_LED_COLOR2 : esphome::hatch_baby::STATUS_LED_COLOR1;
+      const uint8_t lock_colour = id(hatch_controller).get_child_lock()
+          ? esphome::hatch_baby::STATUS_LED_COLOR1
+          : esphome::hatch_baby::STATUS_LED_OFF;
+      if (id(baby_hw).get_status_led(0) != wifi_colour) id(baby_hw).set_status_led(0, wifi_colour);
+      if (id(baby_hw).get_status_led(1) != lock_colour) id(baby_hw).set_status_led(1, lock_colour);
+
+button:
+- platform: template
+  name: Clear SD Cache
+  icon: mdi:delete-sweep
+  entity_category: config
+  on_press:
+  - lambda: id(sd_cache_source).clear_cache();
+- platform: restart
+  name: Restart
+  icon: mdi:restart
+  entity_category: config
+
+external_components:
+- source:
+    type: local
+    path: components
+  components:
+  - hatch_baby
+  - hatch_display
+  - sd_cache
+  - speaker_source
+  - hatch_plus
+  - hatch_night_light
+
+hatch_plus:
+  id: hatch_controller
+  light_id: night_light
+  media_player_id: player
+  hold_time: 1000ms
+  stock_interaction: true
+  tap_start_delay: 500ms
+  resume_uri: !lambda 'return id(sd_cache_source).current_uri();'
+  resume_position: !lambda 'return id(sd_cache_source).position_ms();'
+  resume_seek: !lambda 'return id(sd_cache_source).seek(position);'
+  time_id: ha_time
+  current_favorite_sensor_id: current_favorite_sensor
+  routine_step_sensor_id: routine_step_sensor
+  alarm_snooze_sensor_id: alarm_snooze_sensor
+  alarm_snoozed_sensor_id: alarm_snoozed_sensor
+  schedule_decision_sensor_id: schedule_decision
+  wall_clock: !lambda |-
+    if (!id(hatch_controller).clock_set()) return 0ULL;
+    auto t = id(ha_time).now();
+    if (!t.is_valid()) t = id(sntp_time).now();
+    return t.is_valid() ? static_cast<uint64_t>(t.timestamp) * 1000ULL : 0ULL;
+  presets:
+    stock_sound_id: stock_sound
+    loop_switch_id: loop_sound
+    clock_switch_id: show_clock
+    clock_light_id: clock_light
+    clock_follow_switch_id: clock_follows_light
+    night_light_id: night_light_output
+    text_id: display_text
+    display_id: clock_display
+  buttons:
+  - name: touch
+    tap: next
+    hold: stop
+  - name: volume_up
+    tap: volume_up
+  - name: volume_down
+    tap: volume_down
+  - name: night_light
+    tap: night_light
+    hold: none
+  - name: brightness_up
+    tap: brightness_up
+  - name: brightness_down
+    tap: brightness_down
+  - name: bottom
+    tap: none
+    hold: none
+  on_button:
+  - homeassistant.event:
+      event: esphome.hatch_button
+      data:
+        device: ${name}
+        button: !lambda |-
+          return button;
+        gesture: !lambda |-
+          return gesture;

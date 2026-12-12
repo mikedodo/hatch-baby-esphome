@@ -24,6 +24,14 @@ static_assert(static_cast<uint8_t>(hatch_night_light::effects::NONE) == EFFECT_N
               static_cast<uint8_t>(hatch_night_light::effects::AURORA) == EFFECT_AURORA &&
               static_cast<uint8_t>(hatch_night_light::effects::SUNSET) == EFFECT_SUNSET &&
               static_cast<uint8_t>(hatch_night_light::effects::TWINKLE) == EFFECT_TWINKLE &&
+              static_cast<uint8_t>(hatch_night_light::effects::SKIN_TO_SKIN) == EFFECT_SKIN_TO_SKIN &&
+              static_cast<uint8_t>(hatch_night_light::effects::SILENT_DRIFT) == EFFECT_SILENT_DRIFT &&
+              static_cast<uint8_t>(hatch_night_light::effects::COASTAL_MIST) == EFFECT_COASTAL_MIST &&
+              static_cast<uint8_t>(hatch_night_light::effects::INFANT_MASSAGE) == EFFECT_INFANT_MASSAGE &&
+              static_cast<uint8_t>(hatch_night_light::effects::MORNING_DEW) == EFFECT_MORNING_DEW &&
+              static_cast<uint8_t>(hatch_night_light::effects::MORNING_GLORY) == EFFECT_MORNING_GLORY &&
+              static_cast<uint8_t>(hatch_night_light::effects::AMETHYST) == EFFECT_AMETHYST &&
+              static_cast<uint8_t>(hatch_night_light::effects::CHERRY_BLOSSOM) == EFFECT_CHERRY_BLOSSOM &&
               hatch_night_light::effects::KIND_COUNT == LIGHT_EFFECT_COUNT,
               "hatch_plus and hatch_night_light number the light's effects differently");
 #endif

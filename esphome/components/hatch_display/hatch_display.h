@@ -1,14 +1,23 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
+#ifndef USE_HATCH_DISPLAY_BABY
 #include "esphome/components/uart/uart.h"
+#else
+#include "esphome/components/hatch_baby/hatch_baby.h"
+#endif
 #include "esphome/core/component.h"
 
 namespace esphome::hatch_display {
 
+#ifndef USE_HATCH_DISPLAY_BABY
 class HatchDisplay : public Component, public uart::UARTDevice {
+#else
+class HatchDisplay : public Component {
+#endif
  public:
   void setup() override;
   void loop() override;
@@ -16,6 +25,9 @@ class HatchDisplay : public Component, public uart::UARTDevice {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   void set_initial_brightness(uint8_t level) { this->brightness_ = level; }
+#ifdef USE_HATCH_DISPLAY_BABY
+  void set_hatch_baby(hatch_baby::HatchBaby *baby) { this->baby_ = baby; }
+#endif
 
   /// Show up to 4 characters, right-aligned ('.' after a character lights that digit's decimal point).
   void print(const std::string &text);
@@ -33,6 +45,8 @@ class HatchDisplay : public Component, public uart::UARTDevice {
   void show_scrolling_text(const std::string &text);
   /// Show HH:MM (or H:MM) with the colon.
   void show_time(int hour, int minute, bool colon = true, bool pad_hour = false);
+  /// Temporarily show HH:MM (or H:MM) over the latest base content, then restore it.
+  void show_time_overlay(int hour, int minute, bool colon = true, bool pad_hour = false, uint32_t duration_ms = 5000);
   void clear() { this->print(""); }
   void set_colon(bool on);
   /// 0 = brightest, 15 = off.
@@ -47,19 +61,30 @@ class HatchDisplay : public Component, public uart::UARTDevice {
  protected:
   void set_segs_(const std::string &text);
   static void encode_text_(const std::string &text, uint8_t *output);
+#ifdef USE_HATCH_DISPLAY_BABY
+  static void encode_chars_(const std::string &text, char *output);
+#endif
   struct ScrollState {
     std::vector<uint8_t> glyphs;
+#ifdef USE_HATCH_DISPLAY_BABY
+    std::vector<char> ascii;
+#endif
     size_t offset{0};
     uint32_t frame_ms{0};
     bool frame_pending{false};
   };
-  static void init_scroll_(const std::string &text, ScrollState &scroll, uint8_t *output);
-  static void set_scroll_frame_(ScrollState &scroll, uint8_t *output);
+  static void init_scroll_(const std::string &text, ScrollState &scroll, uint8_t *output, char *chars_out = nullptr);
+  static void set_scroll_frame_(ScrollState &scroll, uint8_t *output, char *chars_out = nullptr);
   /// Return false when a one-shot has finished; advance at most one frame per call.
-  static bool advance_scroll_(ScrollState &scroll, uint8_t *output, uint32_t now, bool repeat);
+  static bool advance_scroll_(ScrollState &scroll, uint8_t *output, uint32_t now, bool repeat, char *chars_out = nullptr);
   void finish_overlay_();
   void send_digits_() { this->digits_dirty_ = true; }
 
+#ifdef USE_HATCH_DISPLAY_BABY
+  hatch_baby::HatchBaby *baby_{nullptr};
+  char chars_[4]{' ', ' ', ' ', ' '};
+  char overlay_chars_[4]{' ', ' ', ' ', ' '};
+#endif
   uint8_t segs_[4]{0, 0, 0, 0};
   uint8_t misc_{0};
   uint8_t brightness_{4};
@@ -83,6 +108,7 @@ class HatchDisplay : public Component, public uart::UARTDevice {
   bool overlay_scrolling_{false};
   bool overlay_active_{false};
   bool overlay_dirty_{false};
+  bool overlay_colon_{false};
   uint8_t overlay_segs_[4]{0, 0, 0, 0};
   uint32_t overlay_started_ms_{0};
   uint32_t overlay_duration_ms_{0};

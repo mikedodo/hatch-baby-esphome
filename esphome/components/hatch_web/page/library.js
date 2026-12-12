@@ -2,7 +2,7 @@
 const filesKey = () => `hatch-files:${S.s ? S.s.name : ""}`;
 async function readFiles(force) {
   if (S.reading) return;
-  if (!force) { const c = store.get(filesKey()); if (c && c.v === 1) { S.files = c.files; render(); return; } }
+  if (!force) { const c = store.get(filesKey()); if (c && c.v === 2 && Array.isArray(c.files) && c.files.length) { S.files = c.files; render(); return; } }
   S.reading = true; render();
   try {
     const files = [];
@@ -15,7 +15,7 @@ async function readFiles(force) {
         offset = p.next;
       }
     }
-    S.files = files; store.set(filesKey(), { v: 1, files });
+    S.files = files; if (files.length) store.set(filesKey(), { v: 2, files });
   } catch (e) { say("Couldn't read the sound list"); }
   S.reading = false; render();
 }
@@ -148,7 +148,9 @@ async function upload(file, name = file.name, convert = false) {
 let entriesFor = null, recsFor = null, entriesCache = [];
 function entries() {
   if (entriesFor === S.files && recsFor === S.recs && entriesCache.length) return entriesCache;
-  const basics = D.basics.map(([, p]) => entryOf(LIB + p)), seen = new Set(basics.map((b) => b.uri));
+  const onCard = S.files && S.files.length ? new Set(S.files.map(([u]) => u)) : null;
+  const basics = D.basics.filter(([, p]) => !onCard || !D.dirs.some(([d]) => p.startsWith(d + "/")) || onCard.has(LIB + p)).map(([, p]) => entryOf(LIB + p));
+  const seen = new Set(basics.map((b) => b.uri));
   const rest = D.classics.map(([, p]) => entryOf(LIB + p));
   for (const [uri, kind] of S.files || []) if (!seen.has(uri) && !CLASSIC.has(uri) && !HIDE.has(uri)) { seen.add(uri); rest.push(entryOf(uri, kind)); }
   for (const uri of S.recs || []) if (!seen.has(uri)) { seen.add(uri); rest.push(entryOf(uri)); }

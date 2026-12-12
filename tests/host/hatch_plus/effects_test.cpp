@@ -65,7 +65,7 @@ int main() {
       assert((with & ~(FLAG_RAINBOW | FLAG_EFFECT_MASK)) == (flags & ~(FLAG_RAINBOW | FLAG_EFFECT_MASK)));   // the rest is kept
       assert(((with & FLAG_RAINBOW) != 0) == (e == EFFECT_RAINBOW));   // what a build from before looks at
     }
-  assert(effect_of_flags(flags_with_effect(FLAG_RAINBOW, 9)) == EFFECT_NONE);
+  assert(effect_of_flags(flags_with_effect(FLAG_RAINBOW, LIGHT_EFFECT_COUNT)) == EFFECT_NONE);
   assert(effect_of_name("Candle") == EFFECT_CANDLE && effect_of_name("breathing") == EFFECT_BREATHING && effect_of_name("None") == 0 && effect_of_name("rainbow") == 1 && effect_of_name("ocean") == 3);
   assert(effect_of_name("") == -1 && effect_of_name("Disco") == -1);
 

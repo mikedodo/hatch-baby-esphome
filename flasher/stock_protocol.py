@@ -17,13 +17,19 @@ SLOT_BYTES = 0x300000
 MAX_IMAGE_BYTES = SLOT_BYTES - 0x10000
 
 # The install route per model and stock version, each from a completed install. The model is what the unit reports
-# over Bluetooth: "RIOT Plus" is a Rest+, "RIOT" a Rest. Anything else is a manual choice.
+# over Bluetooth: "RIOT Plus" is a Rest+, "RIOT" a Rest, and "Rest Baby" / "restBaby" a Rest Baby.
+# Anything else is a manual choice.
+BABY_MODELS = ("Rest Baby", "RestBaby", "restBaby")
 UPDATE_PROTOCOLS = {
     "RIOT Plus": {"7.1.503": "state_rf", "7.1.645": "wsup", "7.1.649": "wsup", "7.1.650": "wsup"},
     "RIOT": {"7.1.650": "wsup"},
+    **{model: {"11.1.650": "wsup"} for model in BABY_MODELS},
 }
-# The first stock version an install has completed on.
+# The first stock version an install has completed on, and the first version with WSUP, per model family.
 OLDEST_INSTALLABLE = (7, 1, 503)
+MODEL_OLDEST_INSTALLABLE = {model: (11, 1, 503) for model in BABY_MODELS}
+DEFAULT_WSUP_FROM = (7, 1, 645)
+MODEL_WSUP_FROM = {model: (11, 1, 645) for model in BABY_MODELS}
 
 
 def version_tuple(text):
@@ -39,9 +45,11 @@ def install_route(model, firmware):
     route = versions.get(firmware)
     if route:
         return route, None
+    oldest = MODEL_OLDEST_INSTALLABLE.get(model, OLDEST_INSTALLABLE)
     version = version_tuple(firmware)
-    if version is not None and version < OLDEST_INSTALLABLE:
-        return None, (f"Stock {firmware} is older than 7.1.503 and has refused every install request: "
+    if version is not None and version < oldest:
+        oldest_text = ".".join(str(part) for part in oldest)
+        return None, (f"Stock {firmware} is older than {oldest_text} and has refused every install request: "
                       "update the Hatch once in Hatch's app first.")
     return None, f"No install has been run on this model with stock {firmware or 'unknown'}: choose a route by hand."
 
@@ -50,20 +58,22 @@ def verdict(model, firmware):
     """What to do with this Hatch: (verdict, route).
 
     "ready": an install has completed on this model and version; route is the one that did it.
-    "too_old": older than 7.1.503; update it once in Hatch's app. route is None.
-    "untested": a Rest or Rest+ on a version no install has been run on; route is the one to try.
-    "unknown_model": not a Rest or Rest+ (2nd gen). route is None.
+    "too_old": older than the earliest installable stock version; update it once in Hatch's app. route is None.
+    "untested": a supported model on a version no install has been run on; route is the one to try.
+    "unknown_model": not a recognized Hatch model. route is None.
     """
     route, _ = install_route(model, firmware)
     if route:
         return "ready", route
     if model not in UPDATE_PROTOCOLS:
         return "unknown_model", None
+    oldest = MODEL_OLDEST_INSTALLABLE.get(model, OLDEST_INSTALLABLE)
     version = version_tuple(firmware)
-    if version is not None and version < OLDEST_INSTALLABLE:
+    if version is not None and version < oldest:
         return "too_old", None
-    # WSUP arrived after 7.1.503 (seen from 7.1.645 on); a version name that is not numbers is newer stock.
-    return "untested", ("state_rf" if version is not None and version < (7, 1, 645) else "wsup")
+    wsup_from = MODEL_WSUP_FROM.get(model, DEFAULT_WSUP_FROM)
+    # WSUP arrived after 7.1.503 (seen from 7.1.645 / 11.1.645 on); a version name that is not numbers is newer stock.
+    return "untested", ("state_rf" if version is not None and version < wsup_from else "wsup")
 
 
 def describe(model, firmware):
